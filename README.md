@@ -27,6 +27,7 @@ A menu bar battery and system monitor for macOS: live wattage, battery health, c
 - **Live power:** battery watts, voltage, current and temperature read from the battery gauge once a second, so the numbers follow what you are doing.
 - **Power flow:** wall → battery / system, with measured adapter draw, conversion losses, and the charger's rated and negotiated profile (for example 20 V · 3 A).
 - When plugged in and held at your charge limit, the headline number switches to what the Mac is drawing instead of showing 0 W.
+- **Hold charge (computer only):** from 80% upward, one switch pauses charging at the current level so the Mac runs from the adapter. It uses macOS's own Charge Limit (no admin needed) and releases itself when you unplug, quit, or if the battery starts to fall. macOS does not allow holding below 80%.
 - **Health:** max capacity vs design capacity, cycle count, today's charge range, and gauge lifetime stats (temperature range, pack voltage range, max charge and discharge current).
 - **History:** a daily battery-health record and a log of every charge and on-battery session (start/end, level change, Wh, average and peak watts). CSV export.
 - **Apps using significant energy** (Activity Monitor's Energy Impact), connected Bluetooth device batteries.
@@ -40,6 +41,12 @@ A menu bar battery and system monitor for macOS: live wattage, battery health, c
 - Threshold alerts for CPU, memory, free disk space and SoC temperature.
 
 **Optional core sensors (needs admin once)** adds CPU / GPU / Neural Engine power in watts, CPU and GPU frequency, and thermal pressure. See [Core sensors](#core-sensors-admin).
+
+## Staying light
+
+Only what is on screen is sampled. A closed, minimized or covered window keeps no content alive, heavy lookups run only while their view is open, and everything pauses after a few minutes without input.
+
+> **Upgrade from 1.0.0:** that version leaked memory and used far too much energy with the dashboard open or hidden. Use 1.0.1 or later.
 
 ## Download
 
@@ -96,7 +103,7 @@ CPU / GPU / Neural Engine watts, frequencies and thermal pressure only come from
 
 ## Tech Stack
 
-- Swift 5, SwiftUI + AppKit, Swift Charts (single-file modules in `Sources/`)
+- Swift 5, SwiftUI + AppKit; charts drawn on a SwiftUI `Canvas` (modules in `Sources/`)
 - IOKit (IORegistry, SMC, HID sensors, IOPS notifications), Mach host APIs, libproc, IOReport (via `dlopen`), CoreWLAN
 - `UNUserNotificationCenter` for alerts, `SMAppService` for launch at login
 - No third-party packages
