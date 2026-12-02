@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 struct BatteryContent: View {
     @ObservedObject var m: Monitor
@@ -323,13 +322,10 @@ struct BatteryContent: View {
                 Text("1h").tag(0); Text("6h").tag(1); Text("24h").tag(2); Text("7d").tag(3)
             }.pickerStyle(.segmented).labelsHidden()
             Block(title: "Charge level", icon: "battery.75percent", color: jgreen) {
-                Chart(data) { LineMark(x: .value("t", $0.t), y: .value("%", $0.pct)).foregroundStyle(jgreen).interpolationMethod(.monotone) }
-                    .chartYScale(domain: 0...100).frame(height: 100)
+                TimeSeriesChart(points: data.map { ($0.t, Double($0.pct)) }, color: jgreen, yMin: 0, yMax: 100, height: 100)
             }
             Block(title: "Power  (+ in / − out)", icon: "bolt.fill", color: .orange) {
-                Chart(data) { AreaMark(x: .value("t", $0.t), y: .value("W", $0.watts))
-                    .foregroundStyle(LinearGradient(colors: [.orange, .orange.opacity(0.1)], startPoint: .top, endPoint: .bottom)).interpolationMethod(.monotone) }
-                    .frame(height: 100)
+                TimeSeriesChart(points: data.map { ($0.t, $0.watts) }, color: .orange, fill: true, fillBase: 0, height: 100)
             }
             last24
             if data.count < 2 { Text("History builds up as the app runs (one point per minute).").font(.system(size: 11)).foregroundStyle(.secondary) }
@@ -402,6 +398,7 @@ struct PopupFooter: View {
     var body: some View {
         CardBox {
             VStack(spacing: 0) {
+                if showBattery { ChargeHoldRow(batt: m); Divide() }
                 MenuRow(icon: "macwindow", title: "Open Dashboard…") { openDashboard(page) }
                 Divide()
                 MenuRow(icon: "gearshape.fill", title: "Settings…") { openSettingsWindow() }

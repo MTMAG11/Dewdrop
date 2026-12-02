@@ -27,7 +27,7 @@ func widgetData(_ m: Mod, _ sys: SystemStore, _ batt: Monitor, _ cfg: Config) ->
         d.value = "\(i.percent)%" + (cfg.batteryWatts ? String(format: " · %.1fW", i.displayWatts) : "")
         d.frac = Double(i.percent) / 100
         d.pct = i.percent
-        d.extra = cfg.batteryText ? String(format: "%.1fW", i.displayWatts) : ""   // pill shows the % inside, watts beside it
+        d.extra = cfg.batteryText ? String(format: "%.1fW", i.displayWatts) + (ChargeControl.shared.holdLevel != nil ? " ⏸" : "") : ""   // pill shows the % inside, watts beside it
         d.charging = i.isCharging
         d.color = i.percent <= 20 && !i.pluggedIn ? .red : (i.percent <= 40 && !i.pluggedIn ? .orange : jgreen)
         d.hist = batt.history.suffix(60).map { Double($0.pct) }
