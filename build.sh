@@ -2,7 +2,7 @@
 # Builds "Dewdrop.app" next to this script. No Xcode project needed.
 set -e
 cd "$(dirname "$0")"
-VERSION="1.0.0"
+VERSION="1.0.1"
 APP="Dewdrop.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
