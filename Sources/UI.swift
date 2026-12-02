@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 // MARK: - Palette (matches the reference screenshots: black cards on a dark popover)
 
@@ -141,17 +140,8 @@ struct HistChart: View {
     var maxY: Double? = nil
     var height: CGFloat = 80
     var body: some View {
-        let pts = Array(values.enumerated())
-        Chart {
-            ForEach(pts, id: \.offset) { i, v in
-                AreaMark(x: .value("t", i), y: .value("v", v)).foregroundStyle(LinearGradient(colors: [color.opacity(0.5), color.opacity(0.02)], startPoint: .top, endPoint: .bottom)).interpolationMethod(.monotone)
-                LineMark(x: .value("t", i), y: .value("v", v)).foregroundStyle(color).interpolationMethod(.monotone)
-            }
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.08)); AxisValueLabel().foregroundStyle(.secondary) } }
-        .chartYScale(domain: 0...(maxY ?? max(values.max() ?? 1, 1) * 1.15))
-        .frame(height: height)
+        CanvasChart(lines: [ChartLine(values: values, color: color, fill: true)], yMin: 0,
+                    yMax: maxY ?? max(values.max() ?? 1, 1) * 1.15, height: height, ticks: 2, labelSide: .trailing)
     }
 }
 
@@ -160,19 +150,8 @@ struct DualChart: View {
     var ca: Color = .mint, cb: Color = .orange
     var height: CGFloat = 80
     var body: some View {
-        let top = max(max(a.max() ?? 1, b.max() ?? 1), 1) * 1.15
-        Chart {
-            ForEach(Array(a.enumerated()), id: \.offset) { i, v in
-                LineMark(x: .value("t", i), y: .value("v", v), series: .value("s", "a")).foregroundStyle(ca).interpolationMethod(.monotone)
-            }
-            ForEach(Array(b.enumerated()), id: \.offset) { i, v in
-                LineMark(x: .value("t", i), y: .value("v", v), series: .value("s", "b")).foregroundStyle(cb).interpolationMethod(.monotone)
-            }
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartYScale(domain: 0...top)
-        .frame(height: height)
+        CanvasChart(lines: [ChartLine(values: a, color: ca), ChartLine(values: b, color: cb)], yMin: 0,
+                    yMax: max(max(a.max() ?? 1, b.max() ?? 1), 1) * 1.15, height: height, ticks: 0, labelSide: .top)
     }
 }
 

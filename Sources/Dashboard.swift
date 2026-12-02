@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 // MARK: - Navigation
 
@@ -94,28 +93,9 @@ struct BigChart: View {
         let lo = minY ?? min(0, all.min() ?? 0)
         let hi = maxY ?? max((all.max() ?? 1) * 1.12, lo + 1)
         VStack(alignment: .leading, spacing: 8) {
-            Chart {
-                ForEach(series) { s in
-                    ForEach(Array(s.values.enumerated()), id: \.offset) { i, v in
-                        if area && series.count == 1 {
-                            AreaMark(x: .value("t", i), yStart: .value("base", lo), yEnd: .value("v", v))
-                                .foregroundStyle(LinearGradient(colors: [s.color.opacity(0.45), s.color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-                                .interpolationMethod(.monotone)
-                        }
-                        LineMark(x: .value("t", i), y: .value("v", v), series: .value("s", s.name))
-                            .foregroundStyle(s.color).lineStyle(StrokeStyle(lineWidth: 1.8)).interpolationMethod(.monotone)
-                    }
-                }
-            }
-            .chartXAxis(.hidden)
-            .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
-                    AxisGridLine().foregroundStyle(.white.opacity(0.08))
-                    AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: abs(d) >= 100 ? "%.0f" : "%.1f", d) + unit).font(.system(size: 10)).foregroundStyle(.secondary) } }
-                }
-            }
-            .chartYScale(domain: lo...hi)
-            .frame(height: height)
+            CanvasChart(lines: series.map { ChartLine(values: $0.values, color: $0.color, fill: area && series.count == 1) },
+                        yMin: lo, yMax: hi, height: height, ticks: 3, labelSide: .leading,
+                        format: { String(format: abs($0) >= 100 ? "%.0f" : "%.1f", $0) + unit })
             if series.count > 1 || !(series.first?.name.isEmpty ?? true) {
                 HStack(spacing: 14) {
                     ForEach(series) { s in
@@ -165,7 +145,7 @@ struct DashboardView: View {
                         Image(systemName: nav.page.icon).font(.system(size: 22, weight: .semibold)).foregroundStyle(nav.page.color)
                         Text(nav.page.title).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(.white)
                         Spacer()
-                        Text("Live · updates every second").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Live · updates every 2 seconds").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     pageBody
                 }.padding(24)
@@ -345,6 +325,7 @@ struct BatteryPage: View {
                 BigChart(series: [Series(name: "", values: live.map { $0.amps * 1000 }, color: .cyan)], unit: "", height: 120)
             })
             powerFlow
+            chargeControl
             charger
             Grid2(a: health, b: lifetime)
             energy
@@ -363,13 +344,8 @@ struct BatteryPage: View {
                 Text("One reading is saved per day, so the trend line appears after the second day. Recorded so far:").font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
                 let lo = (h.map(\.health).min() ?? 90) - 0.4, hi = (h.map(\.health).max() ?? 100) + 0.4
-                Chart(h) { p in
-                    LineMark(x: .value("Day", p.day), y: .value("Health", p.health)).foregroundStyle(jgreen).interpolationMethod(.monotone)
-                    PointMark(x: .value("Day", p.day), y: .value("Health", p.health)).foregroundStyle(jgreen)
-                }
-                .chartYScale(domain: lo...hi)
-                .chartYAxis { AxisMarks(position: .leading) { v in AxisGridLine().foregroundStyle(.white.opacity(0.08)); AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: "%.1f%%", d)).font(.system(size: 10)).foregroundStyle(.secondary) } } } }
-                .frame(height: 170)
+                TimeSeriesChart(points: h.map { ($0.day, $0.health) }, color: jgreen, yMin: lo, yMax: hi, height: 170, markers: true,
+                                format: { String(format: "%.1f%%", $0) })
                 if let f = h.first, let l = h.last {
                     HStack(alignment: .top) {
                         Big(label: "First recorded", value: String(format: "%.1f", f.health), unit: "%", color: .white, caption: f.day.formatted(.dateTime.day().month(.abbreviated).year()))
@@ -453,6 +429,14 @@ struct BatteryPage: View {
         }.padding(14).frame(maxWidth: .infinity).background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
     }
 
+    var chargeControl: some View {
+        Panel(title: "Charge control", icon: "pause.circle", color: jgreen, trailing: "macOS Charge Limit: \(ChargeControl.shared.macLimit)%") {
+            ChargeHoldRow(batt: batt).padding(-14)
+            Text("Hold pauses charging at the current level so the Mac runs from the adapter and the battery is left alone. macOS only allows this from 80% upward; below that it keeps charging to 80%. It ends by itself when you unplug, when you quit Dewdrop, or if the battery starts to fall.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder var charger: some View {
         if i.pluggedIn {
             Panel(title: "Charger", icon: "powerplug.fill", color: .yellow) {
@@ -512,10 +496,8 @@ struct BatteryPage: View {
     var longTerm: some View {
         let h = batt.history
         return Panel(title: "Charge history", icon: "chart.xyaxis.line", color: jgreen, trailing: "\(h.count) minutes recorded") {
-            Chart(h) { LineMark(x: .value("t", $0.t), y: .value("%", $0.pct)).foregroundStyle(jgreen).interpolationMethod(.monotone) }
-                .chartYScale(domain: 0...100).frame(height: 140)
-            Chart(h) { AreaMark(x: .value("t", $0.t), y: .value("W", $0.watts)).foregroundStyle(LinearGradient(colors: [.orange, .orange.opacity(0.05)], startPoint: .top, endPoint: .bottom)) }
-                .frame(height: 120)
+            TimeSeriesChart(points: h.map { ($0.t, Double($0.pct)) }, color: jgreen, yMin: 0, yMax: 100, height: 140)
+            TimeSeriesChart(points: h.map { ($0.t, $0.watts) }, color: .orange, fill: true, fillBase: 0, height: 120)
             Text("Top: charge level. Bottom: battery power (+ charging / − draining), recorded once a minute while the app runs.").font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
