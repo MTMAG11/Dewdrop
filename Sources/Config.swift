@@ -219,13 +219,59 @@ final class OpenState: ObservableObject {
 }
 
 
-/// True while a dropdown or the dashboard window is open. Heavy sampling only runs then.
+/// What the user can actually see right now. Everything expensive is gated on this:
+/// a dropdown that is open, a dashboard window that is on screen (not closed, minimized or covered), and the user being at the Mac.
 final class Activity: ObservableObject {
     static let shared = Activity()
-    @Published private(set) var open = false
-    var popup = false { didSet { open = popup || window } }
-    var window = false { didSet { open = popup || window } }
-    var interval: Double { open ? 1 : max(2, Prefs.shared.cfg.interval) }
+    @Published private(set) var open = false          // something is visible and the user is here
+    @Published private(set) var context = 0           // bumps whenever what is visible changes
+    private(set) var popupMods: Set<Mod> = []         // modules shown in an open dropdown
+    private(set) var dashboardPage: Page?             // page of a dashboard that is really visible (nil otherwise)
+    private var userIdle = false
+    private var idleTimer: Timer?
+
+    func setPopup(_ mods: Set<Mod>) { guard mods != popupMods else { return }; popupMods = mods; recompute() }
+    func setDashboard(_ page: Page?) { guard page != dashboardPage else { return }; dashboardPage = page; recompute() }
+
+    private var anyVisible: Bool { !popupMods.isEmpty || dashboardPage != nil }
+
+    private func recompute() {
+        if !anyVisible { userIdle = false }
+        open = anyVisible && !userIdle
+        context &+= 1
+        if anyVisible, idleTimer == nil {
+            let t = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.checkIdle() }
+            t.tolerance = 3
+            RunLoop.main.add(t, forMode: .common)
+            idleTimer = t
+        } else if !anyVisible { idleTimer?.invalidate(); idleTimer = nil }
+    }
+
+    /// No keyboard / mouse for 3 minutes: behave as if nothing is open (nobody is watching)
+    private func checkIdle() {
+        let secs = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        let idle = secs > 180
+        if idle != userIdle { userIdle = idle; open = anyVisible && !idle; context &+= 1 }
+    }
+
+    /// Refresh period: 1 s for a dropdown, 2 s for the dashboard, the menu bar setting otherwise
+    var interval: Double { open ? (popupMods.isEmpty ? 2 : 1) : max(2, Prefs.shared.cfg.interval) }
+
+    /// Is data for this module shown anywhere right now (including summaries)?
+    func needs(_ m: Mod) -> Bool {
+        guard open else { return false }
+        if popupMods.contains(m) { return true }
+        guard let p = dashboardPage else { return false }
+        if p == .overview { return m != .clock && m != .bluetooth && m != .fans }
+        if p == .sensors && (m == .gpu || m == .cpu) { return true }        // power rails
+        return Page.forMod(m) == p
+    }
+
+    /// Is the detailed view of this module (process lists, extra lookups) on screen?
+    func detail(_ m: Mod) -> Bool {
+        guard open else { return false }
+        return popupMods.contains(m) || dashboardPage == Page.forMod(m) && dashboardPage != .overview
+    }
 }
 
 /// Debug: set JB_PROFILE=1 to log how much wall time each recurring job takes

@@ -75,9 +75,12 @@ final class PopupController: NSObject {
     private var topY: CGFloat = 0
     static var autoClose = true
 
-    init(root: AnyView, measure: AnyView) {
+    private let mods: Set<Mod>
+
+    init(root: AnyView, measure: AnyView, mods: [Mod]) {
         self.measure = measure
         self.root = root
+        self.mods = Set(mods)
         hc = NSHostingController(rootView: AnyView(Color.clear))   // content is only mounted while open (no idle re-rendering)
         hc.sizingOptions = []
         panel = PopupPanel(contentRect: NSRect(x: 0, y: 0, width: 366, height: 400),
@@ -111,7 +114,7 @@ final class PopupController: NSObject {
         if Date().timeIntervalSince(closedAt) < 0.25 { return }
         guard let win = button.window else { return }
         let bf = win.convertToScreen(button.convert(button.bounds, to: nil))
-        Activity.shared.popup = true
+        Activity.shared.setPopup(mods)
         hc.rootView = root
         let size = idealSize
         let screen = win.screen ?? NSScreen.main
@@ -130,8 +133,8 @@ final class PopupController: NSObject {
         if PopupController.autoClose {
             resignObs = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.close() }
         }
-        let ft = Timer(timeInterval: 0.7, repeats: true) { [weak self] _ in self?.fit() }
-        ft.tolerance = 0.2
+        let ft = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in if Activity.shared.open { self?.fit() } }   // measuring re-renders the whole dropdown, so not too often
+        ft.tolerance = 0.5
         RunLoop.main.add(ft, forMode: .common)
         fitTimer = ft
     }
@@ -146,7 +149,7 @@ final class PopupController: NSObject {
         guard panel.isVisible else { return }
         panel.orderOut(nil)
         hc.rootView = AnyView(Color.clear)
-        Activity.shared.popup = false
+        Activity.shared.setPopup([])
         closedAt = Date()
         fitTimer?.invalidate(); fitTimer = nil
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
@@ -157,10 +160,11 @@ final class PopupController: NSObject {
 
 // MARK: - Settings window
 
-final class SettingsWindowController {
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
     var batt: Monitor?
     private var window: NSWindow?
+    private var hc: NSHostingController<AnyView>?
 
     func show() {
         guard let batt else { return }
@@ -168,15 +172,21 @@ final class SettingsWindowController {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.title = "Settings"
-            w.contentViewController = NSHostingController(rootView: SettingsView(batt: batt))
+            let c = NSHostingController(rootView: AnyView(Color.clear))
+            c.sizingOptions = []
+            w.contentViewController = c
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.center()
-            window = w
+            window = w; hc = c
         }
+        hc?.rootView = AnyView(SettingsView(batt: batt))             // mounted only while the window is open
         HelperState.shared.refresh()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+
+    func windowWillClose(_ notification: Notification) { hc?.rootView = AnyView(Color.clear) }   // stop redrawing a window nobody can see
 }
 
 func openSettingsWindow() { SettingsWindowController.shared.show() }
@@ -187,6 +197,21 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
     static let shared = DashboardWindowController()
     var batt: Monitor?
     private var window: NSWindow?
+    private var hc: NSHostingController<AnyView>?
+    private var mounted = false
+    private var bag = Set<AnyCancellable>()
+
+    /// The dashboard is "open" only if it is on screen, not minimized, not covered, and its page is mounted.
+    /// A closed, minimized or buried window keeps no SwiftUI content alive, so it costs nothing.
+    private func updateVisibility() {
+        guard let w = window, let batt else { return }
+        let visible = w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
+        if visible != mounted {
+            mounted = visible
+            hc?.rootView = visible ? AnyView(DashboardView(sys: SystemStore.shared, batt: batt)) : AnyView(Color.clear)
+        }
+        Activity.shared.setDashboard(visible ? NavModel.shared.page : nil)
+    }
 
     func show(_ page: Page? = nil) {
         guard let batt else { return }
@@ -201,23 +226,31 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
             w.isReleasedWhenClosed = false
             w.backgroundColor = NSColor(white: 0.105, alpha: 1)
             w.appearance = NSAppearance(named: .darkAqua)
-            let hc = NSHostingController(rootView: DashboardView(sys: SystemStore.shared, batt: batt))
+            let hc = NSHostingController(rootView: AnyView(Color.clear))     // content is mounted by updateVisibility()
             hc.sizingOptions = []
+            self.hc = hc
             w.contentViewController = hc
             w.setContentSize(NSSize(width: 1120, height: 780))
             w.delegate = self
             w.setFrameAutosaveName("DewdropDashboard")
             if !w.setFrameUsingName("DewdropDashboard") { w.center() }
             window = w
+            let nc = NotificationCenter.default
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didChangeScreenNotification] {
+                nc.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in self?.updateVisibility() }
+            }
+            NavModel.shared.$page.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateVisibility() }.store(in: &bag)
         }
         NSApp.setActivationPolicy(.regular)       // Dock icon + app menu while the window is open
-        Activity.shared.window = true
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { self.updateVisibility() }
     }
 
     func windowWillClose(_ notification: Notification) {
-        Activity.shared.window = false
+        mounted = false
+        hc?.rootView = AnyView(Color.clear)       // unmount: a closed window must not keep redrawing its charts
+        Activity.shared.setDashboard(nil)
         NSApp.setActivationPolicy(.accessory)     // back to menu-bar only
     }
 }
@@ -231,6 +264,7 @@ final class StatusController: NSObject {
     let batt: Monitor
     let prefs = Prefs.shared
     private var items: [String: (item: NSStatusItem, popup: PopupController, mods: [Mod])] = [:]
+    var itemsForTest: [String: (item: NSStatusItem, popup: PopupController, mods: [Mod])] { items }
     private var signature = ""
     private var lastSig: [String: String] = [:]
     private var bag = Set<AnyCancellable>()
@@ -277,7 +311,7 @@ final class StatusController: NSObject {
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
             item.button?.imagePosition = .imageOnly
             let popup = PopupController(root: AnyView(PopupRoot(mods: mods, batt: batt, sys: sys)),
-                                        measure: AnyView(PopupRoot(mods: mods, batt: batt, sys: sys, snapshot: true)))
+                                        measure: AnyView(PopupRoot(mods: mods, batt: batt, sys: sys, snapshot: true)), mods: mods)
             items[key] = (item, popup, mods)
         }
         refresh()
@@ -285,11 +319,15 @@ final class StatusController: NSObject {
 
     /// Merge the battery and system ticks into one menu bar update (each update makes macOS redraw the icon)
     private var refreshPending = false
+    private var lastRefresh = Date.distantPast
     private func scheduleRefresh() {
         guard !refreshPending else { return }
         refreshPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        let gap = max(2.0, prefs.cfg.interval)          // never redraw the icons more often than the menu bar setting (macOS redraws them expensively)
+        let wait = max(0.4, lastRefresh.addingTimeInterval(gap).timeIntervalSinceNow)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             self?.refreshPending = false
+            self?.lastRefresh = Date()
             self?.refresh()
         }
     }
@@ -317,6 +355,11 @@ final class StatusController: NSObject {
         guard let (key, v) = items.first(where: { $0.value.item.button === sender }) else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            let hold = ChargeControl.shared.holdLevel != nil
+            let h = menu.addItem(withTitle: hold ? "Release Charge Hold" : "Hold Charge (computer only)", action: #selector(toggleHold), keyEquivalent: "")
+            h.target = self
+            h.isEnabled = hold || ChargeControl.shared.status(batt.info).enabled
+            menu.addItem(.separator())
             menu.addItem(withTitle: "Open Dashboard", action: #selector(openDash), keyEquivalent: "d").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             let prev = NSMenuItem(title: "Preview On-Screen Alerts", action: nil, keyEquivalent: "")
@@ -357,6 +400,7 @@ final class StatusController: NSObject {
 
     @objc private func openSettings() { openSettingsWindow() }
     @objc private func openDash() { openDashboard() }
+    @objc private func toggleHold() { ChargeControl.shared.toggle(batt.info) }
     @objc private func prevPlug() { HUDController.shared.show(.plugged(pct: batt.info.percent, adapterW: batt.info.adapterWatts, charging: true), force: true) }
     @objc private func prevUnplug() { HUDController.shared.show(.unplugged(pct: batt.info.percent, minutes: batt.info.minutesRemaining), force: true) }
     @objc private func prevLow() { HUDController.shared.show(.low(pct: 20, minutes: batt.info.minutesRemaining), force: true) }
@@ -371,7 +415,7 @@ final class StatusController: NSObject {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusController?
     let batt = Monitor()
-    func applicationWillTerminate(_ notification: Notification) { batt.flushSession() }
+    func applicationWillTerminate(_ notification: Notification) { batt.flushSession(); if ChargeControl.shared.holdLevel != nil { ChargeControl.shared.release() } }
 
     @objc func openSettingsAction() { openSettingsWindow() }
     @objc func openDashboardAction() { openDashboard() }
@@ -406,17 +450,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
+        _ = ChargeControl.shared                       // restores a limit left over from an unclean exit
+
+        // Safety net: if memory ever balloons (a future bug, or a macOS problem), restart cleanly instead of hogging the Mac.
+        let launchedAt = Date()
+        let watchdog = Timer(timeInterval: 120, repeats: true) { _ in
+            guard Date().timeIntervalSince(launchedAt) > 600, physFootprintMB() > 1500 else { return }
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-n", Bundle.main.bundlePath]
+            try? p.run()                                    // the new copy replaces this one
+        }
+        watchdog.tolerance = 60
+        RunLoop.main.add(watchdog, forMode: .common)
         DashboardWindowController.shared.batt = batt
         SettingsWindowController.shared.batt = batt
         batt.onEvent = { HUDController.shared.show($0) }
         status = StatusController(batt: batt)
         let env = ProcessInfo.processInfo.environment
-        let testing = env["JB_SESSIONTEST"] != nil || env["JB_SELFTEST"] != nil || env["JB_HUDTEST"] != nil || env["JB_LIVETEST"] != nil || env["JB_DASHTEST"] != nil
+        let testing = env["JB_SOAK"] != nil || env["JB_HOLDTEST"] != nil || env["JB_SESSIONTEST"] != nil || env["JB_SELFTEST"] != nil || env["JB_HUDTEST"] != nil || env["JB_LIVETEST"] != nil || env["JB_DASHTEST"] != nil
         if let path = env["JB_PARSETEST"], let d = FileManager.default.contents(atPath: path),
            let root = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
             let c = Helper.parse(root)
             print("parsed cpu=\(String(describing: c.cpuW)) gpu=\(String(describing: c.gpuW)) ane=\(String(describing: c.aneW)) pkg=\(String(describing: c.packageW)) clusters=\(c.clusters) gpuMHz=\(String(describing: c.gpuMHz)) thermal=\(String(describing: c.thermal))")
             print("install script:\n" + (Helper.installScript() ?? "nil"))
+            exit(0)
+        }
+        if let mode = env["JB_SOAK"] {                          // diagnostics: run the app normally and print its memory every 15 s
+            let total = Int(env["JB_SOAKSEC"] ?? "") ?? 150
+            if env["JB_SOAKNAP"] == nil { _ = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "memory soak test") }   // no App Nap while measuring memory
+            let t0 = Date()
+            let base = physFootprintMB()
+            FileHandle.standardError.write("soak[\(mode)] start \(String(format: "%.1f", base)) MB\n".data(using: .utf8)!)
+            if mode == "dashclosed" {                          // open the dashboard, then close it with the red button
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openDashboard(.overview) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { NSApp.windows.first(where: { $0.title == "Dewdrop" })?.close() }
+            }
+            if mode == "hidden" {                              // open the dashboard, then minimize it (open but not visible)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openDashboard(.overview) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { NSApp.windows.first(where: { $0.title == "Dewdrop" })?.miniaturize(nil) }
+            }
+            if mode == "dashboard" { let pg = Page(rawValue: env["JB_SOAKPAGE"] ?? "") ?? .overview; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openDashboard(pg) } }
+            if mode == "popup" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if let (_, v) = self.status?.itemsForTest.first(where: { $0.key == "battery" }) ?? self.status?.itemsForTest.first, let b = v.item.button { v.popup.toggle(from: b) }
+                }
+            }
+            Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+                let el = Int(Date().timeIntervalSince(t0)), now = physFootprintMB()
+                FileHandle.standardError.write(String(format: "soak[%@] %3ds  %7.1f MB  (+%.1f MB, %.2f MB/min)\n", mode, el, now, now - base, (now - base) / max(Double(el) / 60, 0.1)).data(using: .utf8)!)
+                if el >= total { exit(0) }
+            }
+        }
+        if let pct = env["JB_HOLDTEST"].flatMap(Int.init) {      // diagnostics: hold at a fake level, check the limit changes, then release
+            let cc = ChargeControl.shared
+            var fake = BatteryInfo(); fake.pluggedIn = true; fake.percent = pct
+            print("before: limit=\(cc.macLimit) supported=\(cc.supported) status=\(cc.status(fake).text)")
+            cc.hold(fake); cc.refresh()
+            print("after hold: limit=\(cc.macLimit) holdLevel=\(String(describing: cc.holdLevel)) msg=\(cc.message)")
+            var unplugged = fake; unplugged.pluggedIn = false
+            cc.guardHold(unplugged)                                // unplugging must end the hold
+            cc.refresh()
+            print("after unplug guard: limit=\(cc.macLimit) holdLevel=\(String(describing: cc.holdLevel)) msg=\(cc.message)")
             exit(0)
         }
         if env["JB_SESSIONTEST"] != nil {
@@ -505,6 +598,53 @@ if !isDiagnosticRun { replaceOlderInstances() }
 let app = NSApplication.shared
 
 // Debug: `Dewdrop --snapshot <dir>` renders the widgets and popups to PNG files and exits.
+// Diagnostics: `JB_LEAKTEST=<mode>` repeats one drawing operation and prints the process footprint, to find memory leaks.
+func physFootprintMB() -> Double {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+    return Double(info.phys_footprint) / 1_048_576
+}
+if let mode = ProcessInfo.processInfo.environment["JB_LEAKTEST"] {
+    let batt = Monitor()
+    let sys = SystemStore.shared
+    var cfg = Prefs.shared.cfg
+    for m in Mod.allCases { cfg.set(m) { $0.enabled = true } }
+    let iterations = Int(ProcessInfo.processInfo.environment["JB_LEAKN"] ?? "") ?? 1500
+    func once(_ n: Int) {
+        sys.cpuTotal = Double(n % 100) + 0.1                       // change the text so every pass really re-renders
+        sys.netDown = Double(n * 997 % 90000)
+        switch mode {
+        case "strip": _ = renderStrip(mods: Mod.allCases, dark: true, sys: sys, batt: batt, cfg: cfg)
+        case "strip_time", "strip_pool": autoreleasepool { _ = renderStrip(mods: Mod.allCases, dark: true, sys: sys, batt: batt, cfg: cfg) }
+        case "measure":
+            MainActor.assumeIsolated {
+                let v = PopupRoot(mods: [.battery], batt: batt, sys: sys, snapshot: true).frame(width: 366).fixedSize(horizontal: false, vertical: true)
+                let r = ImageRenderer(content: v); r.scale = 1; _ = r.nsImage
+            }
+        default: break
+        }
+    }
+    if mode == "strip_time" {                                      // do renders get slower the more have been done?
+        let batch = 2500
+        for b in 1...6 {
+            let t0 = Date()
+            for n in 1...batch { autoreleasepool { once(n + b * batch) } }
+            let ms = Date().timeIntervalSince(t0) * 1000 / Double(batch)
+            let thr = Thread.callStackSymbols.count
+            print(String(format: "  renders %5d-%5d: %.3f ms each   footprint %.0f MB", (b - 1) * batch + 1, b * batch, ms, physFootprintMB()), "(\(thr))")
+        }
+        exit(0)
+    }
+    let base = physFootprintMB()
+    print("mode=\(mode) start footprint \(String(format: "%.1f", base)) MB, \(iterations) iterations")
+    for n in 1...iterations {
+        once(n)
+        if n % (iterations / 6) == 0 { print(String(format: "  after %5d: %7.1f MB  (+%.1f MB, %.0f KB per pass)", n, physFootprintMB(), physFootprintMB() - base, (physFootprintMB() - base) * 1024 / Double(n))) }
+    }
+    exit(0)
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 {
     let dir = CommandLine.arguments[i + 1]
     let batt = Monitor()
@@ -527,7 +667,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.argum
         }
         batt.sessions = demo
     }
-    Activity.shared.popup = true          // sample at 1 Hz so charts have data
+    Activity.shared.setPopup(Set(Mod.allCases))          // pretend every dropdown is open so every chart has data
     RunLoop.main.run(until: Date().addingTimeInterval(14))
     // clean screenshots: hide processes whose name contains the text in JB_SCRUB
     if let hide = ProcessInfo.processInfo.environment["JB_SCRUB"]?.lowercased(), !hide.isEmpty {

@@ -154,10 +154,12 @@ final class HIDSensors {
         names = services.map { (hidCopyProperty($0, "Product" as CFString)?.takeRetainedValue() as? String) ?? "Sensor" }
     }
 
-    func read() -> [SensorReading] {
+    /// all == false reads only the SoC die sensors (about half as many calls); enough for the menu bar temperature
+    func read(all: Bool = true) -> [SensorReading] {
         var out: [SensorReading] = []
         var seen: [String: Int] = [:]
         for (i, s) in services.enumerated() {
+            if !all && !names[i].contains("tdie") { continue }
             guard let e = hidCopyEvent(s, 15, 0, 0)?.takeRetainedValue() else { continue }
             let v = hidFloat(e, 15 << 16)
             let base = names[i]
@@ -454,19 +456,21 @@ final class SystemStore: ObservableObject {
     private var lastAlert: [String: Date] = [:]
     private var lastIPFetch = Date.distantPast
     private var slowBusy = false
+    private var lastHID = Date.distantPast
+    private var lastNettop = Date.distantPast
 
     init() {
         lastCores = perCoreTicks()
         hasFans = (SMC.shared.int("FNum") ?? 0) > 0
         schedule()
         Prefs.shared.$cfg.map(\.interval).removeDuplicates().sink { [weak self] _ in self?.schedule() }.store(in: &cancellables)
-        // $open publishes before the value changes, so hop to the next run loop turn before reading it
-        Activity.shared.$open.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.schedule() }.store(in: &cancellables)
+        // publishers fire before the value changes, so hop to the next run loop turn before reading it
+        Activity.shared.$context.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.schedule() }.store(in: &cancellables)
     }
 
     /// Only sample what is visible: an enabled menu bar module, an alert that needs it, or any open dropdown
     private func want(_ m: Mod) -> Bool {
-        if Activity.shared.open { return true }
+        if Activity.shared.needs(m) { return true }
         let c = Prefs.shared.cfg
         if c.cfg(m).enabled { return true }
         switch m {
@@ -485,7 +489,8 @@ final class SystemStore: ObservableObject {
         t.tolerance = iv * 0.35            // lets macOS coalesce wake-ups with other work
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        if Activity.shared.open {
+        let am = Activity.shared
+        if am.detail(.cpu) || am.detail(.ram) || am.detail(.disk) || am.detail(.network) {
             let st = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.updateSlow() }
             st.tolerance = 1.5
             RunLoop.main.add(st, forMode: .common)
@@ -522,7 +527,7 @@ final class SystemStore: ObservableObject {
             lastCores = c
             var la = [Double](repeating: 0, count: 3); getloadavg(&la, 3); load = (la[0], la[1], la[2])
             push(&cpuHist, cpuTotal)
-            if Activity.shared.open { uptime = ProcessInfo.processInfo.systemUptime; procCount = Int(proc_listallpids(nil, 0)) }
+            if Activity.shared.detail(.cpu) { uptime = ProcessInfo.processInfo.systemUptime; procCount = Int(proc_listallpids(nil, 0)) }
         } else { lastCores = [] }
 
         if want(.gpu) {
@@ -547,7 +552,7 @@ final class SystemStore: ObservableObject {
                 ramUsed = ramApp + ramWired + ramComp
                 pageIns = Double(st.pageins); pageOuts = Double(st.pageouts); swapIns = Double(st.swapins); swapOuts = Double(st.swapouts)
             }
-            if Activity.shared.open {
+            if Activity.shared.detail(.ram) {
                 var sw = xsw_usage(); var sz = MemoryLayout<xsw_usage>.size
                 if sysctlbyname("vm.swapusage", &sw, &sz, nil, 0) == 0 { swapUsed = Double(sw.xsu_used); swapTotal = Double(sw.xsu_total) }
                 pressure = sysctlInt("kern.memorystatus_vm_pressure_level")
@@ -556,7 +561,7 @@ final class SystemStore: ObservableObject {
         }
 
         if want(.disk) {
-            if Activity.shared.open || volumes.isEmpty || Int(now.timeIntervalSince1970) % 30 < Int(Activity.shared.interval) + 1 { volumes = readVolumes() }
+            if Activity.shared.detail(.disk) || volumes.isEmpty || Int(now.timeIntervalSince1970) % 30 < Int(Activity.shared.interval) + 1 { volumes = readVolumes() }
             let io = readDiskIO()
             if let l = lastDiskIO { diskRead = max(0, (io.read - l.0) / dt); diskWrite = max(0, (io.write - l.1) / dt) }
             lastDiskIO = io
@@ -573,9 +578,13 @@ final class SystemStore: ObservableObject {
         } else { lastNet = nil }
 
         if want(.sensors) || want(.fans) {
-            temps = hid.read()
-            if let t = socTemp { push(&socHist, t) }
-            if Activity.shared.open { systemPower = SMC.shared.float("PSTR"); dcInPower = SMC.shared.float("PDTR") }
+            // The full sensor sweep is slow (~30 ms). Only do it when the Sensors view is up; the menu bar only needs the die average, every 10 s.
+            let full = Activity.shared.needs(.sensors)
+            if full || now.timeIntervalSince(lastHID) >= 10 {
+                temps = hid.read(all: full); lastHID = now
+                if let t = socTemp { push(&socHist, t) }
+            }
+            if Activity.shared.detail(.sensors) { systemPower = SMC.shared.float("PSTR"); dcInPower = SMC.shared.float("PDTR") }
         }
         if hasFans && want(.fans) {
             let nf = SMC.shared.int("FNum") ?? 0
@@ -585,7 +594,8 @@ final class SystemStore: ObservableObject {
             }
         }
 
-        if Activity.shared.open && Helper.installed {
+        let am = Activity.shared
+        if Helper.installed && (am.detail(.cpu) || am.detail(.gpu) || am.detail(.sensors)) {
             Helper.touch()                                  // keeps the root sampler awake while we are looking
             if let (c, at) = Helper.read(), at != coreAt { core = c; coreAt = at; if let w = c.cpuW { push(&cpuPowerHist, w) } }
         }
@@ -594,23 +604,29 @@ final class SystemStore: ObservableObject {
         tick &+= 1
     }
 
-    /// Heavier lookups: only while a dropdown is open
+    /// Heavier lookups. Each one only runs while its own detail view (CPU, memory, disk, network) is actually on screen.
     func updateSlow() {
-        guard Activity.shared.open else { return }
+        let am = Activity.shared
+        let wantCPU = am.detail(.cpu), wantMem = am.detail(.ram), wantDisk = am.detail(.disk), wantNet = am.detail(.network)
+        guard wantCPU || wantMem || wantDisk || wantNet else { return }
         let cfg = Prefs.shared.cfg
-        localIP = localIPAddress()
-        wifi = readWifi()
+        if wantNet { localIP = localIPAddress(); wifi = readWifi() }
         guard !slowBusy else { return }
         slowBusy = true
         DispatchQueue.global(qos: .utility).async { [self] in
-            let cpu = readTopPS(memory: false), mem = readTopPS(memory: true)
-            DispatchQueue.main.async { self.topCPU = cpu; self.topMem = mem }
-            let disk = diskProc.sample()
-            DispatchQueue.main.async { self.topDisk = disk }
-            let net = netProc.sample()           // nettop is the slow one
-            DispatchQueue.main.async { self.topNet = net; self.slowBusy = false }
+            if wantCPU { let l = readTopPS(memory: false); DispatchQueue.main.async { self.topCPU = l } }
+            if wantMem { let l = readTopPS(memory: true); DispatchQueue.main.async { self.topMem = l } }
+            if wantDisk { let l = diskProc.sample(); DispatchQueue.main.async { self.topDisk = l } }
+            if wantNet {
+                let now = Date()
+                if now.timeIntervalSince(self.lastNettop) >= 10 {          // nettop is the slow one
+                    self.lastNettop = now
+                    let l = netProc.sample(); DispatchQueue.main.async { self.topNet = l }
+                }
+            }
+            DispatchQueue.main.async { self.slowBusy = false }
         }
-        if cfg.publicIP, Date().timeIntervalSince(lastIPFetch) > 600 { fetchPublicIP() }
+        if wantNet, cfg.publicIP, Date().timeIntervalSince(lastIPFetch) > 600 { fetchPublicIP() }
         if !cfg.publicIP { publicIP = nil }
     }
 

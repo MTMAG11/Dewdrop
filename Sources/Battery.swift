@@ -185,6 +185,7 @@ func runCmd(_ path: String, _ args: [String], timeout: TimeInterval = 20, mergeE
     p.arguments = args
     let pipe = Pipe()
     p.standardOutput = pipe; p.standardError = mergeErr ? pipe : Pipe()
+    p.qualityOfService = .utility                       // run helper programs on the efficiency cores
     guard (try? p.run()) != nil else { return "" }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -346,7 +347,7 @@ final class Monitor: ObservableObject {
         tick()
         scheduleTick()
         Prefs.shared.$cfg.map(\.interval).removeDuplicates().sink { [weak self] _ in self?.scheduleTick() }.store(in: &bag)
-        Activity.shared.$open.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.scheduleTick(); self?.openChanged() }.store(in: &bag)
+        Activity.shared.$context.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.scheduleTick(); self?.openChanged() }.store(in: &bag)
         // macOS pushes a notification the instant power source changes (plug / unplug / charge state): no polling needed for that
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         if let src = IOPSNotificationCreateRunLoopSource({ c in
@@ -466,18 +467,19 @@ final class Monitor: ObservableObject {
     /// Heavy lookups (per-app energy, Bluetooth devices, extended gauge data) only while a dropdown is open
     private var heavyTimers: [Timer] = []
     private var lastDevices = Date.distantPast
+    private var lastExt = Date.distantPast
+    private var lastEnergy = Date.distantPast
     private func openChanged() {
         heavyTimers.forEach { $0.invalidate() }; heavyTimers = []
-        guard Activity.shared.open else { return }
-        refreshEnergy(); refreshExt()
-        if Date().timeIntervalSince(lastDevices) > 60 { lastDevices = Date(); refreshDevices() }
-        func add(_ iv: TimeInterval, _ f: @escaping () -> Void) {
-            let t = Timer(timeInterval: iv, repeats: true) { _ in f() }; t.tolerance = iv * 0.3
-            RunLoop.main.add(t, forMode: .common); heavyTimers.append(t)
-        }
-        add(20) { [weak self] in self?.refreshEnergy() }
-        add(30) { [weak self] in self?.refreshExt() }
-        add(90) { [weak self] in self?.lastDevices = Date(); self?.refreshDevices() }
+        let am = Activity.shared
+        guard am.detail(.battery) || am.detail(.bluetooth) else { return }      // these lookups launch helper programs: only when you can see them
+        let now = Date()
+        if now.timeIntervalSince(lastEnergy) > 20 { lastEnergy = now; refreshEnergy() }
+        if now.timeIntervalSince(lastExt) > 600 { lastExt = now; refreshExt() }          // lifetime stats barely change
+        if now.timeIntervalSince(lastDevices) > 300 { lastDevices = now; refreshDevices() } // system_profiler is heavy: at most every 5 minutes
+        let t = Timer(timeInterval: 45, repeats: true) { [weak self] _ in self?.lastEnergy = Date(); self?.refreshEnergy() }
+        t.tolerance = 15
+        RunLoop.main.add(t, forMode: .common); heavyTimers.append(t)
     }
 
     private func detectEvents(_ i: BatteryInfo) {
@@ -530,7 +532,8 @@ final class Monitor: ObservableObject {
         let now = Date()
         trackSessions(i, now)
         trackHealth(i, now)
-        if Activity.shared.open {
+        ChargeControl.shared.guardHold(i)
+        if Activity.shared.needs(.battery) {
             live.append(LiveSample(t: now, battery: i.batteryPower, system: i.pluggedIn ? i.systemLoad : abs(i.batteryPower),
                                    wall: i.adapterIn, volts: i.voltage, amps: i.amperage, temp: i.temperature, pct: i.percent))
             if live.count > 900 { live.removeFirst(live.count - 900) }
