@@ -425,6 +425,7 @@ final class Monitor: ObservableObject {
     func flushSession() {
         if let s = openSession { closeSession(s, at: Date()); openSession = nil }
         saveHealth()
+        saveHistory(wait: true)
     }
 
     // MARK: daily health record
@@ -543,10 +544,21 @@ final class Monitor: ObservableObject {
             history.append(Sample(t: now, pct: i.percent, watts: i.batteryPower, charging: i.isCharging))
             let cutoff = now.addingTimeInterval(-7 * 86400)
             history.removeAll { $0.t < cutoff }
-            let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-            if let d = try? enc.encode(history) { try? d.write(to: url, options: .atomic) }
+            if now.timeIntervalSince(lastHistorySave) >= 300 { saveHistory() }
         }
         Prof.time("detectEvents+alerts") { detectEvents(i); checkAlerts(i) }
+    }
+
+    private var lastHistorySave = Date.distantPast
+    private let saveQueue = DispatchQueue(label: "dewdrop.save", qos: .utility)
+    private func saveHistory(wait: Bool = false) {
+        lastHistorySave = Date()
+        let snapshot = history, url = self.url
+        let write = {
+            let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+            if let d = try? enc.encode(snapshot) { try? d.write(to: url, options: .atomic) }
+        }
+        if wait { saveQueue.sync(execute: write) } else { saveQueue.async(execute: write) }
     }
 
     private func notify(_ title: String, _ body: String) {
