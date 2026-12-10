@@ -250,24 +250,25 @@ func readVolumes() -> [Vol] {
     }
 }
 
-func netCounters() -> (rx: UInt64, tx: UInt64, iface: String?) {
-    var rx: UInt64 = 0, tx: UInt64 = 0
+/// Per-interface byte counters. The kernel's counters are 32-bit and wrap every 4 GB, so deltas are taken per interface with wrapping arithmetic.
+func netCounters() -> (ifs: [String: (rx: UInt32, tx: UInt32)], iface: String?) {
+    var ifs: [String: (rx: UInt32, tx: UInt32)] = [:]
     var top: (String, UInt64)?
     var ifap: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&ifap) == 0, let first = ifap else { return (0, 0, nil) }
+    guard getifaddrs(&ifap) == 0, let first = ifap else { return ([:], nil) }
     defer { freeifaddrs(ifap) }
     var p: UnsafeMutablePointer<ifaddrs>? = first
     while let c = p {
         let name = String(cString: c.pointee.ifa_name)
         if name.hasPrefix("en"), let sa = c.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_LINK), let d = c.pointee.ifa_data {
             let nd = d.assumingMemoryBound(to: if_data.self).pointee
-            rx += UInt64(nd.ifi_ibytes); tx += UInt64(nd.ifi_obytes)
+            ifs[name] = (nd.ifi_ibytes, nd.ifi_obytes)
             let total = UInt64(nd.ifi_ibytes) + UInt64(nd.ifi_obytes)
             if top == nil || total > top!.1 { top = (name, total) }
         }
         p = c.pointee.ifa_next
     }
-    return (rx, tx, top?.0)
+    return (ifs, top?.0)
 }
 
 func localIPAddress() -> String? {
@@ -443,9 +444,9 @@ final class SystemStore: ObservableObject {
 
     private var lastCores: [[UInt32]] = []
     private var lastDiskIO: (Double, Double)?
-    private var lastNet: (UInt64, UInt64)?
-    private var startNet: (UInt64, UInt64)?
-    private var lastT = Date()
+    private var lastNet: [String: (rx: UInt32, tx: UInt32)] = [:]
+    private var netSampling = false
+    private var lastT = Date.distantPast
     private var timer: Timer?
     private var slowTimer: Timer?
     private let hid = HIDSensors()
@@ -570,12 +571,12 @@ final class SystemStore: ObservableObject {
 
         if want(.network) {
             let n = netCounters()
-            if let l = lastNet { netDown = Double(n.rx &- l.0) / dt; netUp = Double(n.tx &- l.1) / dt }
-            if startNet == nil { startNet = (n.rx, n.tx) }
-            netTotalDown = Double(n.rx &- startNet!.0); netTotalUp = Double(n.tx &- startNet!.1)
-            lastNet = (n.rx, n.tx); iface = n.iface
-            push(&netDownHist, netDown); push(&netUpHist, netUp)
-        } else { lastNet = nil }
+            var down = 0.0, up = 0.0
+            for (name, c) in n.ifs { if let l = lastNet[name] { down += Double(c.rx &- l.rx); up += Double(c.tx &- l.tx) } }
+            netTotalDown += down; netTotalUp += up                      // includes whatever moved while we were not looking
+            if netSampling { netDown = down / dt; netUp = up / dt; push(&netDownHist, netDown); push(&netUpHist, netUp) }
+            lastNet = n.ifs; iface = n.iface; netSampling = true
+        } else { netSampling = false }
 
         if want(.sensors) || want(.fans) {
             // The full sensor sweep is slow (~30 ms). Only do it when the Sensors view is up; the menu bar only needs the die average, every 10 s.
