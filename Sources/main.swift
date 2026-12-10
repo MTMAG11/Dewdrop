@@ -172,11 +172,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.title = "Settings"
+            w.collectionBehavior = [.moveToActiveSpace]       // open on the desktop you are looking at
             let c = NSHostingController(rootView: AnyView(Color.clear))
             c.sizingOptions = []
             w.contentViewController = c
             w.isReleasedWhenClosed = false
             w.delegate = self
+            w.setContentSize(NSSize(width: 560, height: 560))   // assigning the (empty) controller shrank the window to nothing
             w.center()
             window = w; hc = c
         }
@@ -220,6 +222,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Dewdrop"
+            w.collectionBehavior = [.moveToActiveSpace]
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.minSize = NSSize(width: 900, height: 600)
@@ -466,13 +469,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         batt.onEvent = { HUDController.shared.show($0) }
         status = StatusController(batt: batt)
         let env = ProcessInfo.processInfo.environment
-        let testing = env["JB_SOAK"] != nil || env["JB_HOLDTEST"] != nil || env["JB_SESSIONTEST"] != nil || env["JB_SELFTEST"] != nil || env["JB_HUDTEST"] != nil || env["JB_LIVETEST"] != nil || env["JB_DASHTEST"] != nil
+        let testing = env["JB_SETTINGSTEST"] != nil || env["JB_SOAK"] != nil || env["JB_HOLDTEST"] != nil || env["JB_SESSIONTEST"] != nil || env["JB_SELFTEST"] != nil || env["JB_HUDTEST"] != nil || env["JB_LIVETEST"] != nil || env["JB_DASHTEST"] != nil
         if let path = env["JB_PARSETEST"], let d = FileManager.default.contents(atPath: path),
            let root = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
             let c = Helper.parse(root)
             print("parsed cpu=\(String(describing: c.cpuW)) gpu=\(String(describing: c.gpuW)) ane=\(String(describing: c.aneW)) pkg=\(String(describing: c.packageW)) clusters=\(c.clusters) gpuMHz=\(String(describing: c.gpuMHz)) thermal=\(String(describing: c.thermal))")
             print("install script:\n" + (Helper.installScript() ?? "nil"))
             exit(0)
+        }
+        if env["JB_SETTINGSTEST"] != nil {                    // diagnostics: open Settings and report the window's size
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { openSettingsWindow() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                let w = NSApp.windows.first { $0.title == "Settings" }
+                FileHandle.standardError.write("settingstest: visible=\(w?.isVisible ?? false) content=\(String(describing: w?.contentView?.frame.size))\n".data(using: .utf8)!)
+                exit(0)
+            }
         }
         if let mode = env["JB_SOAK"] {                          // diagnostics: run the app normally and print its memory every 15 s
             let total = Int(env["JB_SOAKSEC"] ?? "") ?? 150

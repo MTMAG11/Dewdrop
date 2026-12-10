@@ -3,25 +3,47 @@ import ServiceManagement
 
 final class TZPick: ObservableObject { @Published var selected = "Europe/London" }
 
+private let allTimeZones = TimeZone.knownTimeZoneIdentifiers.sorted()
+
+final class LoginItem: ObservableObject {
+    @Published private(set) var enabled = SMAppService.mainApp.status == .enabled
+    func set(_ on: Bool) {
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch {}
+        enabled = SMAppService.mainApp.status == .enabled
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var prefs = Prefs.shared
-    @ObservedObject var batt: Monitor
+    let batt: Monitor                       // not observed: nothing here shows live readings
     @ObservedObject var nav = SettingsNav.shared
     @ObservedObject var helper = HelperState.shared
     @StateObject private var tz = TZPick()
+    @StateObject private var login = LoginItem()
     @AppStorage("highAlert") var highAlert = true
     @AppStorage("highLimit") var highLimit = 80
     @AppStorage("lowAlert") var lowAlert = true
     @AppStorage("lowLimit") var lowLimit = 20
 
+    // Own tab bar: a TabView puts its tabs in the window toolbar on macOS 27, where they collapsed into a "»" button
     var body: some View {
-        TabView(selection: $nav.tab) {
-            general.tabItem { Label("General", systemImage: "gearshape") }.tag("general")
-            modules.tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }.tag("menubar")
-            layout.tabItem { Label("Layout", systemImage: "rectangle.3.group") }.tag("layout")
-            alerts.tabItem { Label("Alerts", systemImage: "bell") }.tag("alerts")
-            core.tabItem { Label("Core sensors", systemImage: "cpu") }.tag("core")
-            about.tabItem { Label("About", systemImage: "info.circle") }.tag("about")
+        VStack(spacing: 0) {
+            Picker("", selection: $nav.tab) {
+                Text("General").tag("general"); Text("Menu Bar").tag("menubar"); Text("Layout").tag("layout")
+                Text("Alerts").tag("alerts"); Text("Sensors").tag("core"); Text("About").tag("about")
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            Group {
+                switch nav.tab {
+                case "menubar": modules
+                case "layout": layout
+                case "alerts": alerts
+                case "core": core
+                case "about": about
+                default: general
+                }
+            }.frame(maxHeight: .infinity)
         }
         .frame(width: 560, height: 560)
     }
@@ -35,11 +57,7 @@ struct SettingsView: View {
                     ForEach([2.0, 3.0, 5.0, 10.0, 15.0, 30.0], id: \.self) { Text("\(Int($0)) s").tag($0) }
                 }
                 Text("Longer = less battery use. While a dropdown is open everything updates every second.").font(.caption).foregroundStyle(.secondary)
-                Toggle("Launch at login", isOn: $batt.launchAtLogin)
-                    .onChange(of: batt.launchAtLogin) { _, on in
-                        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
-                        catch { batt.launchAtLogin = SMAppService.mainApp.status == .enabled }
-                    }
+                Toggle("Launch at login", isOn: Binding(get: { login.enabled }, set: { login.set($0) }))
             }
             Section("Display") {
                 Toggle("Show descriptive labels (Good, Normal, “Sipping power”…)", isOn: prefs.binding(\.descriptiveLabels))
@@ -62,7 +80,7 @@ struct SettingsView: View {
                 }
                 HStack {
                     Picker("Add", selection: $tz.selected) {
-                        ForEach(TimeZone.knownTimeZoneIdentifiers.sorted(), id: \.self) { Text($0).tag($0) }
+                        ForEach(allTimeZones, id: \.self) { Text($0).tag($0) }
                     }
                     Button("Add") { if !prefs.cfg.timeZones.contains(tz.selected) { prefs.cfg.timeZones.append(tz.selected) } }
                 }
@@ -205,8 +223,8 @@ struct SettingsView: View {
         VStack(spacing: 10) {
             Image(systemName: "bolt.batteryblock.fill").font(.system(size: 44)).foregroundStyle(jgreen)
             Text("Battery & System Monitor").font(.title2.bold())
-            Text("Version 1.0").foregroundStyle(.secondary)
-            Text("Every number comes straight from macOS (IOKit, Mach, SMC, HID sensors, nettop, libproc). Nothing is estimated or invented. Readings that need admin rights (CPU/GPU frequency, per-core power) are not shown.")
+            Text("Version " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")).foregroundStyle(.secondary)
+            Text("Every number comes straight from macOS (IOKit, Mach, SMC, HID sensors, nettop, libproc). Nothing is estimated or invented. CPU power and clock speeds need the optional Core sensors helper.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 30)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
