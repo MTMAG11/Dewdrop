@@ -43,7 +43,7 @@ struct CardBox<C: View>: View {
 struct Collapsible<C: View>: View {
     @ObservedObject private var st = OpenState.shared
     let id: String, title: String, icon: String, color: Color
-    @ViewBuilder let content: C
+    @ViewBuilder let content: () -> C                     // built only while the section is expanded
     var isOpen: Bool { st.open.contains(id) }
     var body: some View {
         CardBox {
@@ -59,7 +59,7 @@ struct Collapsible<C: View>: View {
                 }.buttonStyle(.plain)
                 if isOpen {
                     Rectangle().fill(jline).frame(height: 1)
-                    VStack(alignment: .leading, spacing: 16) { content }
+                    VStack(alignment: .leading, spacing: 16) { content() }
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

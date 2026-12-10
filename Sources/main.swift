@@ -9,8 +9,7 @@ struct PopupRoot: View {
     @ObservedObject var batt: Monitor
     @ObservedObject var sys: SystemStore
     var snapshot = false
-
-    var maxH: CGFloat { (NSScreen.main?.visibleFrame.height ?? 800) - 100 }
+    var onHeight: ((CGFloat) -> Void)? = nil     // reports the laid-out height so the panel can follow it
 
     @ViewBuilder func module(_ m: Mod) -> some View {
         switch m {
@@ -42,6 +41,9 @@ struct PopupRoot: View {
             PopupFooter(m: batt, showBattery: mods.contains(.battery), page: mods.first.map(Page.forMod) ?? .overview)
         }
         .padding(12)
+        .background(GeometryReader { g in
+            Color.clear.onChange(of: g.size.height, initial: true) { _, h in onHeight?(h) }
+        })
     }
 
     var body: some View {
@@ -70,16 +72,18 @@ final class PopupController: NSObject {
     private var clickMonitor: Any?
     private var keyMonitor: Any?
     private var resignObs: NSObjectProtocol?
-    private var fitTimer: Timer?
     private var closedAt = Date.distantPast
     private var topY: CGFloat = 0
     static var autoClose = true
 
     private let mods: Set<Mod>
+    private static let all = NSHashTable<PopupController>.weakObjects()
+    static func closeAll() { all.allObjects.forEach { $0.close() } }
 
-    init(root: AnyView, measure: AnyView, mods: [Mod]) {
+    init(root: (@escaping (CGFloat) -> Void) -> AnyView, measure: AnyView, mods: [Mod]) {
         self.measure = measure
-        self.root = root
+        var report: (CGFloat) -> Void = { _ in }
+        self.root = root { report($0) }
         self.mods = Set(mods)
         hc = NSHostingController(rootView: AnyView(Color.clear))   // content is only mounted while open (no idle re-rendering)
         hc.sizingOptions = []
@@ -94,6 +98,8 @@ final class PopupController: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
+        report = { [weak self] h in DispatchQueue.main.async { self?.fit(h) } }
+        PopupController.all.add(self)
     }
 
     var isOpen: Bool { panel.isVisible }
@@ -125,7 +131,9 @@ final class PopupController: NSObject {
         panel.setFrame(NSRect(x: x, y: topY - size.height, width: size.width, height: size.height), display: true)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in self?.close() }
+        if PopupController.autoClose {
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in self?.close() }
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             if e.keyCode == 53 { self?.close(); return nil }
             return e
@@ -133,16 +141,13 @@ final class PopupController: NSObject {
         if PopupController.autoClose {
             resignObs = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.close() }
         }
-        let ft = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in if Activity.shared.open { self?.fit() } }   // measuring re-renders the whole dropdown, so not too often
-        ft.tolerance = 0.5
-        RunLoop.main.add(ft, forMode: .common)
-        fitTimer = ft
     }
 
-    private func fit() {
-        let s = idealSize
-        guard panel.isVisible, abs(s.height - panel.frame.height) > 1 else { return }
-        panel.setFrame(NSRect(x: panel.frame.minX, y: topY - s.height, width: 366, height: s.height), display: true)
+    private func fit(_ content: CGFloat) {
+        let maxH = (NSScreen.main?.visibleFrame.height ?? 800) - 60
+        let h = min(max(content, 120), maxH)
+        guard panel.isVisible, abs(h - panel.frame.height) > 1 else { return }
+        panel.setFrame(NSRect(x: panel.frame.minX, y: topY - h, width: 366, height: h), display: true)
     }
 
     func close() {
@@ -151,7 +156,6 @@ final class PopupController: NSObject {
         hc.rootView = AnyView(Color.clear)
         Activity.shared.setPopup([])
         closedAt = Date()
-        fitTimer?.invalidate(); fitTimer = nil
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
         if let o = resignObs { NotificationCenter.default.removeObserver(o); resignObs = nil }
@@ -182,6 +186,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.center()
             window = w; hc = c
         }
+        PopupController.closeAll()
         hc?.rootView = AnyView(SettingsView(batt: batt))             // mounted only while the window is open
         HelperState.shared.refresh()
         NSApp.activate(ignoringOtherApps: true)
@@ -216,7 +221,8 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(_ page: Page? = nil) {
-        guard let batt else { return }
+        guard batt != nil else { return }
+        PopupController.closeAll()
         if let page { NavModel.shared.page = page }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
@@ -313,7 +319,8 @@ final class StatusController: NSObject {
             item.button?.action = #selector(clicked(_:))
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
             item.button?.imagePosition = .imageOnly
-            let popup = PopupController(root: AnyView(PopupRoot(mods: mods, batt: batt, sys: sys)),
+            let (batt, sys) = (self.batt, self.sys)
+            let popup = PopupController(root: { AnyView(PopupRoot(mods: mods, batt: batt, sys: sys, onHeight: $0)) },
                                         measure: AnyView(PopupRoot(mods: mods, batt: batt, sys: sys, snapshot: true)), mods: mods)
             items[key] = (item, popup, mods)
         }
@@ -386,7 +393,6 @@ final class StatusController: NSObject {
 
     func selfTest() {
         PopupController.autoClose = false
-        let dir = ProcessInfo.processInfo.environment["JB_SELFTEST"] ?? ""
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             guard let (key, v) = self.items.first(where: { $0.key == "battery" }) ?? self.items.first, let b = v.item.button else { return }
             FileHandle.standardError.write("selftest: ideal=\(v.popup.idealSize)\n".data(using: .utf8)!)
@@ -396,6 +402,19 @@ final class StatusController: NSObject {
                 FileHandle.standardError.write("selftest[\(key)] open=\(v.popup.isOpen) frame=\(v.popup.panel.frame) ideal=\(v.popup.idealSize)\n".data(using: .utf8)!)
                 _ = view
                 FileHandle.standardError.write("selftest: window=\(v.popup.panel.windowNumber)\n".data(using: .utf8)!)
+                // the panel must follow its content when a section is collapsed or expanded
+                OpenState.shared.toggle("info")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    FileHandle.standardError.write("selftest: after toggle height=\(v.popup.panel.frame.height)\n".data(using: .utf8)!)
+                    OpenState.shared.toggle("info")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        FileHandle.standardError.write("selftest: toggled back height=\(v.popup.panel.frame.height)\n".data(using: .utf8)!)
+                        openSettingsWindow()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                            FileHandle.standardError.write("selftest: after opening Settings, dropdown open=\(v.popup.isOpen)\n".data(using: .utf8)!)
+                        }
+                    }
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { exit(0) }
         }
@@ -501,6 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if mode == "dashboard" { let pg = Page(rawValue: env["JB_SOAKPAGE"] ?? "") ?? .overview; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openDashboard(pg) } }
             if mode == "popup" {
+                PopupController.autoClose = false              // keep it open while measuring
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                     if let (_, v) = self.status?.itemsForTest.first(where: { $0.key == "battery" }) ?? self.status?.itemsForTest.first, let b = v.item.button { v.popup.toggle(from: b) }
                 }
