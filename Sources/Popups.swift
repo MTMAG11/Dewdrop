@@ -255,7 +255,7 @@ struct SensorsContent: View {
                 Collapsible(id: "sens.pow", title: "Power", icon: "bolt.fill", color: .yellow) {
                     if let p = sys.systemPower { LineRow(label: "System total", value: String(format: "%.1f W", p), color: .yellow) }
                     if let p = sys.dcInPower { LineRow(label: "DC input", value: String(format: "%.1f W", p), color: .orange) }
-                    if let p = sys.gpuPower { LineRow(label: "GPU", value: String(format: "%.2f W", p), color: .purple) }
+                    if let p = sys.gpuWatts { LineRow(label: "GPU", value: String(format: "%.2f W", p), color: .purple) }
                 }
             }
         case "sens.all":

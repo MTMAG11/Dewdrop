@@ -184,7 +184,7 @@ func runCmd(_ path: String, _ args: [String], timeout: TimeInterval = 20, mergeE
     p.executableURL = URL(fileURLWithPath: path)
     p.arguments = args
     let pipe = Pipe()
-    p.standardOutput = pipe; p.standardError = mergeErr ? pipe : Pipe()
+    p.standardOutput = pipe; p.standardError = mergeErr ? pipe : FileHandle.nullDevice   // an unread pipe can fill up and hang the child
     p.qualityOfService = .utility                       // run helper programs on the efficiency cores
     guard (try? p.run()) != nil else { return "" }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
@@ -299,7 +299,6 @@ final class Monitor: ObservableObject {
     @Published var devices: [Device] = []
     @Published var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published var open: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "openSections") ?? ["info", "energy"])
-    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     private var ext: [String: Int] = [:]
     var onEvent: ((BatteryEvent) -> Void)?
@@ -473,6 +472,7 @@ final class Monitor: ObservableObject {
     private func openChanged() {
         heavyTimers.forEach { $0.invalidate() }; heavyTimers = []
         let am = Activity.shared
+        if am.open { ChargeControl.shared.refresh() }           // the limit can be changed in System Settings at any time
         guard am.detail(.battery) || am.detail(.bluetooth) else { return }      // these lookups launch helper programs: only when you can see them
         let now = Date()
         if now.timeIntervalSince(lastEnergy) > 20 { lastEnergy = now; refreshEnergy() }
@@ -527,7 +527,8 @@ final class Monitor: ObservableObject {
     }
 
     func tick() {
-        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let lp = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if lp != lowPower { lowPower = lp }
         let i = Prof.time("readBattery") { readBattery(ext: ext) }
         info = i
         let now = Date()
@@ -584,7 +585,7 @@ final class Monitor: ObservableObject {
                 notify("Battery at \(i.percent)%", "Unplug to stay under your \(hi)% limit and slow battery wear.")
                 onEvent?(.limit(pct: i.percent, limit: hi))
             }
-            if i.percent < hi - 2 { highFired = false }
+            if !i.pluggedIn || i.percent < hi - 2 { highFired = false }
         }
         if ud.object(forKey: "lowAlert") as? Bool ?? true {
             if !i.pluggedIn && i.percent <= lo && !lowFired {

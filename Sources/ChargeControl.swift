@@ -67,7 +67,7 @@ final class ChargeControl: ObservableObject {
         guard i.pluggedIn else { message = "Plug in first."; return }
         guard i.percent >= 80 else { message = "macOS can only pause charging from 80% upward. It will keep charging until then."; return }
         guard i.percent < 100 else { message = "The battery is already full."; return }
-        if holdLevel == nil { ud.set(macLimit, forKey: "chargeHold.original") }   // remember what to put back
+        if holdLevel == nil && !ud.bool(forKey: "chargeHold.active") { ud.set(macLimit, forKey: "chargeHold.original") }   // remember what to put back
         ud.set(true, forKey: "chargeHold.active")
         if let err = setLimit(i.percent) {
             message = "macOS refused: \(err)"

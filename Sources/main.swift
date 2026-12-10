@@ -350,7 +350,7 @@ final class StatusController: NSObject {
             // Only re-render the menu bar image when something visible changed
             let sig = (dark ? "d" : "l") + v.mods.map { m -> String in
                 let d = widgetData(m, sys, batt, cfg), c = cfg.cfg(m)
-                return "\(m.rawValue)|\(c.widget.rawValue)|\(c.label)|\(c.colored)|\(d.value)|\(d.line1)|\(d.line2)|\(d.pct)|\(d.charging)|" + (c.widget == .graph ? "\(d.hist.count)/\(d.hist.last ?? 0)" : "")
+                return "\(m.rawValue)|\(c.widget.rawValue)|\(c.label)|\(c.colored)|\(d.value)|\(d.line1)|\(d.line2)|\(d.pct)|\(d.charging)|\(d.extra)|\(d.color)|" + (c.widget == .graph ? "\(d.hist.count)/\(d.hist.last ?? 0)" : "")
             }.joined(separator: ";")
             if lastSig[key] == sig, b.image != nil { continue }
             lastSig[key] = sig

@@ -168,9 +168,10 @@ final class HUDController {
             p.orderFrontRegardless()
             self.model.shown = false
             DispatchQueue.main.async { self.model.shown = true }
-            let w = DispatchWorkItem { [weak self] in
-                self?.model.shown = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self?.panel?.orderOut(nil) }
+            let w = DispatchWorkItem {
+                self.model.shown = false
+                // a newer alert may have started during the fade-out: don't hide that one
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if !self.model.shown { self.panel?.orderOut(nil) } }
             }
             self.hideWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + e.duration, execute: w)
