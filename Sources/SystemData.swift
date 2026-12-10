@@ -498,7 +498,7 @@ final class SystemStore: ObservableObject {
             slowTimer = st
             updateSlow()
         }
-        update()
+        if Date().timeIntervalSince(lastT) >= 0.7 { update() } else { tick &+= 1 }
     }
 
     private func push(_ a: inout [Double], _ v: Double, max n: Int = 300) { a.append(v); if a.count > n { a.removeFirst(a.count - n) } }
@@ -580,8 +580,8 @@ final class SystemStore: ObservableObject {
 
         if want(.sensors) || want(.fans) {
             // The full sensor sweep is slow (~30 ms). Only do it when the Sensors view is up; the menu bar only needs the die average, every 10 s.
-            let full = Activity.shared.needs(.sensors)
-            if full || now.timeIntervalSince(lastHID) >= 10 {
+            let full = Activity.shared.detail(.sensors)
+            if full || Activity.shared.needs(.sensors) || now.timeIntervalSince(lastHID) >= 10 {
                 temps = hid.read(all: full); lastHID = now
                 if let t = socTemp { push(&socHist, t) }
             }
