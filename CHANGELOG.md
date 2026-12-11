@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.2
+
+- Fixed the Settings window not appearing (it opened with no height).
+- Settings has its own tab bar; the tabs were collapsing into a `»` button.
+- Settings and the dashboard open on the desktop you are currently using.
+- Opening Settings or the dashboard from a dropdown now closes the dropdown instead of leaving it on top.
+- Fixed the menu bar pill's wattage not updating when the other watts option was off.
+- Fixed possible huge bogus network speeds and totals after 4 GB of traffic.
+- Fixed a brief garbage CPU reading each time a dropdown or the dashboard was opened.
+- Fixed an on-screen alert sometimes vanishing when it followed another one closely.
+- The charge-limit alert now fires again after you unplug and replug.
+- The About tab shows the real version number.
+- Less work and disk writing: the dropdown is no longer re-rendered to measure its height, collapsed sections do nothing, history is saved every 5 minutes in the background, and the Settings window no longer redraws with every battery reading.
+
 ## 1.0.1
 
 - **Fixed a serious memory leak.** With the dashboard window open, Swift Charts leaked roughly 100 to 300 MB per minute, which could grow to many gigabytes over a few days. Charts are now drawn directly on a Canvas (no Swift Charts), and memory stays flat in testing.
