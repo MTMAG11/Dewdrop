@@ -58,7 +58,7 @@ xattr -dr com.apple.quarantine /Applications/Dewdrop.app
 
 ## Requirements
 
-- macOS 14 or later
+- macOS 14 or later, on an Apple Silicon Mac (Intel is not supported). Versions before 1.0.3 wrongly required macOS 27.
 - Developed and tested on a MacBook with an Apple M5 on macOS 27. Other Apple Silicon Macs should work, but some readings come from undocumented SMC keys that vary between models, and anything unavailable is hidden rather than guessed. Intel Macs are untested.
 - To build: the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is not required.
 

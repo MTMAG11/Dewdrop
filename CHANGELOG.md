@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed the app asking for a software update on macOS 14 to 26. Earlier builds were marked as needing macOS 27.2, the version they were built on. Apple Silicon Macs only.
+
 ## 1.0.2
 
 - Fixed the Settings window not appearing (it opened with no height).
