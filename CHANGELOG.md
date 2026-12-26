@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
+- New: the battery dropdown and dashboard show the power each USB-C port is supplying (volts, current, watts) and the name of the device drawing it.
 - Fixed the app asking for a software update on macOS 14 to 26. Earlier builds were marked as needing macOS 27.2, the version they were built on. Apple Silicon Macs only.
 
 ## 1.0.2
