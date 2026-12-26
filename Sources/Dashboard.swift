@@ -325,6 +325,11 @@ struct BatteryPage: View {
                 BigChart(series: [Series(name: "", values: live.map { $0.amps * 1000 }, color: .cyan)], unit: "", height: 120)
             })
             powerFlow
+            if !batt.ports.isEmpty {
+                Panel(title: "Power out (USB-C)", icon: "cable.connector", color: .mint, trailing: "measured at the Mac's port") {
+                    ForEach(batt.ports) { PortRow(p: $0) }
+                }
+            }
             chargeControl
             charger
             Grid2(a: health, b: lifetime)

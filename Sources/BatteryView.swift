@@ -41,6 +41,7 @@ struct BatteryContent: View {
         switch id {
         case "header": header
         case "info": info
+        case "powerout": if !m.ports.isEmpty { powerOut }
         case "energy": energy
         case "devices": if m.devices.contains(where: { !$0.levels.isEmpty }) { devices }
         case "sessions": sessionsSection
@@ -289,6 +290,13 @@ struct BatteryContent: View {
         }
     }
 
+    var powerOut: some View {
+        Collapsible(id: "powerout", title: "Power Out (USB-C)", icon: "cable.connector", color: .mint) {
+            ForEach(m.ports) { PortRow(p: $0) }
+            Text("Measured at the Mac's port, so it includes what the cable and device lose.").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
     var devices: some View {
         Collapsible(id: "devices", title: "Connected Devices", icon: "iphone", color: .white) {
             ForEach(m.devices.filter { !$0.levels.isEmpty }) { d in DeviceRow(d: d) }
@@ -370,6 +378,20 @@ struct SessionRowView: View {
                 Text("\(s.startPct)% → \(s.endPct)%").font(mono(13, .bold)).foregroundStyle(.white)
                 Text(String(format: "%.1f Wh · avg %.1f W", s.wh, s.avgW)).font(.system(size: 11)).foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+struct PortRow: View {
+    let p: PortPower
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(String(format: "Port %d · %.2f V · %.0f mA", p.port, p.volts, p.amps * 1000)).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(String(format: "%.2f W", p.watts)).font(mono(16, .bold)).foregroundStyle(.mint)
         }
     }
 }

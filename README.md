@@ -30,6 +30,7 @@ A menu bar battery and system monitor for macOS: live wattage, battery health, c
 - **Hold charge (computer only):** from 80% upward, one switch pauses charging at the current level so the Mac runs from the adapter. It uses macOS's own Charge Limit (no admin needed) and releases itself when you unplug, quit, or if the battery starts to fall. macOS does not allow holding below 80%.
 - **Health:** max capacity vs design capacity, cycle count, today's charge range, and gauge lifetime stats (temperature range, pack voltage range, max charge and discharge current).
 - **History:** a daily battery-health record and a log of every charge and on-battery session (start/end, level change, Wh, average and peak watts). CSV export.
+- **Power out:** volts, current and watts for whatever is drawing from a USB-C port, with the device's name. Tested on an M5 with an AirPods case.
 - **Apps using significant energy** (Activity Monitor's Energy Impact), connected Bluetooth device batteries.
 - **Alerts:** unplug-at-limit and low-battery notifications, plus animated on-screen pop-ups for plug-in, unplug, low, critical, fully charged and charge limit.
 
@@ -59,7 +60,7 @@ xattr -dr com.apple.quarantine /Applications/Dewdrop.app
 ## Requirements
 
 - macOS 14 or later, on an Apple Silicon Mac (Intel is not supported). Versions before 1.0.3 wrongly required macOS 27.
-- Developed and tested on a MacBook with an Apple M5 on macOS 27. Other Apple Silicon Macs should work, but some readings come from undocumented SMC keys that vary between models, and anything unavailable is hidden rather than guessed. Intel Macs are untested.
+- Developed and tested on a MacBook with an Apple M5 on macOS 27. Other Apple Silicon Macs should work, but some readings come from undocumented SMC keys that vary between models, and anything unavailable is hidden rather than guessed.
 - To build: the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is not required.
 
 ## Build from Source

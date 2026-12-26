@@ -234,6 +234,48 @@ func readDevices() -> [Device] {
     return res
 }
 
+// MARK: - Power out of the USB-C ports
+
+struct PortPower: Identifiable {
+    var id: Int { port }
+    let port: Int
+    let name: String
+    let volts: Double
+    let amps: Double
+    var watts: Double { volts * amps }
+}
+
+/// What each USB-C port is supplying right now, measured by the SMC (DnJV / DnJI for port n).
+/// A port with nothing on it, or one that is charging the Mac, reads 0 V and is left out.
+func readPortPower() -> [PortPower] {
+    var live: [(port: Int, volts: Double, amps: Double)] = []
+    for n in 1...4 {
+        guard let v = SMC.shared.float("D\(n)JV"), v > 3, let a = SMC.shared.float("D\(n)JI") else { continue }
+        live.append((n, v, max(0, a)))
+    }
+    guard !live.isEmpty else { return [] }
+    let names = usbNamesByPort()
+    return live.map { PortPower(port: $0.port, name: names[$0.port] ?? "USB-C device", volts: $0.volts, amps: $0.amps) }
+}
+
+/// Names of attached USB devices, keyed by the physical port they hang off
+private func usbNamesByPort() -> [Int: String] {
+    var it: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &it) == KERN_SUCCESS else { return [:] }
+    defer { IOObjectRelease(it) }
+    var found: [Int: [String]] = [:]
+    var dev = IOIteratorNext(it)
+    while dev != 0 {
+        let name = IORegistryEntryCreateCFProperty(dev, "USB Product Name" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+        let path = IORegistryEntrySearchCFProperty(dev, kIOServicePlane, "UsbIOPort" as CFString, kCFAllocatorDefault,
+                                                   IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String
+        if let name, let path, let n = path.split(separator: "@").last.flatMap({ Int($0) }) { found[n, default: []].append(name) }
+        IOObjectRelease(dev)
+        dev = IOIteratorNext(it)
+    }
+    return found.mapValues { $0.sorted().joined(separator: ", ") }
+}
+
 // MARK: - History
 
 /// One reading per day of how much the battery can hold
@@ -297,6 +339,7 @@ final class Monitor: ObservableObject {
     @Published var sessionStart = Date()
     @Published var energy: [EnergyApp] = []
     @Published var devices: [Device] = []
+    @Published var ports: [PortPower] = []      // power going out of the USB-C ports; read only while visible
     @Published var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published var open: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "openSections") ?? ["info", "energy"])
 
@@ -536,6 +579,7 @@ final class Monitor: ObservableObject {
         trackHealth(i, now)
         ChargeControl.shared.guardHold(i)
         if Activity.shared.needs(.battery) {
+            ports = readPortPower()
             live.append(LiveSample(t: now, battery: i.batteryPower, system: i.pluggedIn ? i.systemLoad : abs(i.batteryPower),
                                    wall: i.adapterIn, volts: i.voltage, amps: i.amperage, temp: i.temperature, pct: i.percent))
             if live.count > 900 { live.removeFirst(live.count - 900) }
