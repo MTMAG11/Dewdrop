@@ -30,7 +30,7 @@ A menu bar battery and system monitor for macOS: live wattage, battery health, c
 - **Hold charge (computer only):** from 80% upward, one switch pauses charging at the current level so the Mac runs from the adapter. It uses macOS's own Charge Limit (no admin needed) and releases itself when you unplug, quit, or if the battery starts to fall. macOS does not allow holding below 80%.
 - **Health:** max capacity vs design capacity, cycle count, today's charge range, and gauge lifetime stats (temperature range, pack voltage range, max charge and discharge current).
 - **History:** a daily battery-health record and a log of every charge and on-battery session (start/end, level change, Wh, average and peak watts). CSV export.
-- **Power out:** volts, current and watts for whatever is drawing from a USB-C port, with the device's name, and a ↗ watts readout in the menu bar while something is drawing. Tested on an M5 with an AirPods case.
+- **Power out:** volts, current and watts for whatever is drawing from a USB-C port, with the device's name, drawn in the dropdown's Power Flow. Tested on an M5 with an AirPods case.
 - **Apps using significant energy** (Activity Monitor's Energy Impact), connected Bluetooth device batteries.
 - **Alerts:** unplug-at-limit and low-battery notifications, plus animated on-screen pop-ups for plug-in, unplug, low, critical, fully charged and charge limit.
 

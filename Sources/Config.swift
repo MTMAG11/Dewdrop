@@ -82,8 +82,6 @@ struct Config: Codable, Equatable {
     var diskAlertOn = false, diskAlertGB = 20
     var tempAlertOn = false, tempAlertAt = 90
 
-    var portWatts = true        // USB power out next to the battery in the menu bar
-
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -91,7 +89,7 @@ struct Config: Codable, Equatable {
         interval = d(.interval, 2.0); mods = d(.mods, [:]); order = d(.order, Mod.allCases.map(\.rawValue))
         timeZones = d(.timeZones, [TimeZone.current.identifier]); clock24 = d(.clock24, false); clockSeconds = d(.clockSeconds, false)
         publicIP = d(.publicIP, false); descriptiveLabels = d(.descriptiveLabels, true); batteryWatts = d(.batteryWatts, true)
-        batteryText = d(.batteryText, true); portWatts = d(.portWatts, true)
+        batteryText = d(.batteryText, true)
         layout = d(.layout, [:]); hidden = d(.hidden, [])
         hudEnabled = d(.hudEnabled, true); hudPlug = d(.hudPlug, true); hudLow = d(.hudLow, true); hudFull = d(.hudFull, true)
         cpuAlertOn = d(.cpuAlertOn, false); cpuAlertAt = d(.cpuAlertAt, 90); ramAlertOn = d(.ramAlertOn, false); ramAlertAt = d(.ramAlertAt, 90)
@@ -136,8 +134,7 @@ final class Prefs: ObservableObject {
 
     func sections(_ m: Mod) -> [String] {
         let d = defaultSections(m)
-        var saved = (cfg.layout[m.rawValue] ?? []).filter { d.contains($0) }
-        if !saved.isEmpty, d.contains("powerout"), !saved.contains("powerout") { saved.insert("powerout", at: saved.first == "header" ? 1 : 0) }
+        let saved = (cfg.layout[m.rawValue] ?? []).filter { d.contains($0) }
         return saved + d.filter { !saved.contains($0) }
     }
     private func module(of id: String) -> Mod? { Mod.allCases.first { defaultSections($0).contains(id) } }
@@ -184,7 +181,7 @@ final class Prefs: ObservableObject {
 
 func defaultSections(_ m: Mod) -> [String] {
     switch m {
-    case .battery: return ["header", "powerout", "info", "energy", "devices", "sessions", "history"]
+    case .battery: return ["header", "info", "energy", "devices", "sessions", "history"]
     case .cpu: return ["header", "cpu.hist", "cpu.power", "cpu.cores", "cpu.load", "cpu.top", "cpu.info"]
     case .gpu: return ["header", "gpu.hist", "gpu.det"]
     case .ram: return ["header", "ram.hist", "ram.break", "ram.top"]
@@ -199,7 +196,7 @@ func defaultSections(_ m: Mod) -> [String] {
 
 func sectionTitle(_ id: String) -> String {
     let t: [String: String] = [
-        "header": "Summary card", "info": "Battery Information", "powerout": "Power Out (USB-C)", "energy": "Apps Using Significant Energy", "devices": "Connected Devices", "sessions": "Charge History", "history": "History",
+        "header": "Summary card", "info": "Battery Information", "energy": "Apps Using Significant Energy", "devices": "Connected Devices", "sessions": "Charge History", "history": "History",
         "cpu.hist": "Usage History", "cpu.power": "Power & Frequency", "cpu.cores": "Cores", "cpu.load": "Load Average", "cpu.top": "Top Processes", "cpu.info": "Processor",
         "gpu.hist": "Usage History", "gpu.det": "Details",
         "ram.hist": "Usage History", "ram.break": "Breakdown", "ram.top": "Top Processes",
@@ -214,14 +211,7 @@ func sectionTitle(_ id: String) -> String {
 /// Which sections are expanded (shared by every popup)
 final class OpenState: ObservableObject {
     static let shared = OpenState()
-    @Published var open: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "openSections2") ?? ["info", "powerout", "energy", "cpu.hist", "ram.break", "net.speed", "disk.vols", "sens.temp", "gpu.hist", "clock.zones", "bt.dev"])
-    init() {
-        if !UserDefaults.standard.bool(forKey: "openedPowerOut") {
-            UserDefaults.standard.set(true, forKey: "openedPowerOut")
-            open.insert("powerout")
-            UserDefaults.standard.set(Array(open), forKey: "openSections2")
-        }
-    }
+    @Published var open: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "openSections2") ?? ["info", "energy", "cpu.hist", "ram.break", "net.speed", "disk.vols", "sens.temp", "gpu.hist", "clock.zones", "bt.dev"])
     func toggle(_ id: String) {
         if open.contains(id) { open.remove(id) } else { open.insert(id) }
         UserDefaults.standard.set(Array(open), forKey: "openSections2")

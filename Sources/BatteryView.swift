@@ -41,7 +41,6 @@ struct BatteryContent: View {
         switch id {
         case "header": header
         case "info": info
-        case "powerout": if !m.ports.isEmpty { powerOut }
         case "energy": energy
         case "devices": if m.devices.contains(where: { !$0.levels.isEmpty }) { devices }
         case "sessions": sessionsSection
@@ -193,6 +192,7 @@ struct BatteryContent: View {
                 Text("Power Flow").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
             }
             if i.pluggedIn { pluggedFlow } else { batteryFlow }
+            ForEach(m.ports) { portFlow($0) }
             caption
             if i.pluggedIn && i.adapterWatts > 0 {
                 HStack(spacing: 8) {
@@ -212,6 +212,24 @@ struct BatteryContent: View {
         }
         .frame(maxWidth: .infinity).padding(.vertical, 10)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Something charging from the Mac: [laptop] → [watts] → [device]
+    func portFlow(_ p: PortPower) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "laptopcomputer").font(.system(size: 18)).foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 56, height: 48).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [Color(red: 0.02, green: 0.28, blue: 0.30), Color(red: 0.05, green: 0.40, blue: 0.42)], startPoint: .leading, endPoint: .trailing))
+                    Text(String(format: "%.2f W  →", p.watts)).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                }.frame(height: 48)
+                Image(systemName: "cable.connector").font(.system(size: 18)).foregroundStyle(.mint)
+                    .frame(width: 56, height: 48).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            }
+            Text(p.name + String(format: " · %.2f V · %.0f mA", p.volts, p.amps * 1000))
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        }
     }
 
     var batteryFlow: some View {
@@ -287,13 +305,6 @@ struct BatteryContent: View {
             if m.energy.isEmpty { Text("No apps using significant energy right now.").font(.system(size: 13)).foregroundStyle(.secondary) }
             ProcRowsE(apps: m.energy)
             Text("Energy Impact, as shown in Activity Monitor.").font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-    }
-
-    var powerOut: some View {
-        Collapsible(id: "powerout", title: "Power Out (USB-C)", icon: "cable.connector", color: .mint) {
-            ForEach(m.ports) { PortRow(p: $0) }
-            Text("Measured at the Mac's port, so it includes what the cable and device lose.").font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 
