@@ -62,6 +62,7 @@ struct SettingsView: View {
             Section("Display") {
                 Toggle("Show descriptive labels (Good, Normal, “Sipping power”…)", isOn: prefs.binding(\.descriptiveLabels))
                 Toggle("Show wattage next to the battery pill (e.g. 8.7W)", isOn: prefs.binding(\.batteryText))
+                Toggle("Show USB power out (↗) next to the battery while something is charging from the Mac", isOn: prefs.binding(\.portWatts))
                 Toggle("Include watts in the “69% · 8.7W” text of the other battery styles", isOn: prefs.binding(\.batteryWatts))
                 Toggle("Look up public IP address (contacts api.ipify.org)", isOn: prefs.binding(\.publicIP))
             }

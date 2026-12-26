@@ -247,14 +247,14 @@ struct PortPower: Identifiable {
 
 /// What each USB-C port is supplying right now, measured by the SMC (DnJV / DnJI for port n).
 /// A port with nothing on it, or one that is charging the Mac, reads 0 V and is left out.
-func readPortPower() -> [PortPower] {
+func readPortPower(named: Bool = true) -> [PortPower] {
     var live: [(port: Int, volts: Double, amps: Double)] = []
     for n in 1...4 {
         guard let v = SMC.shared.float("D\(n)JV"), v > 3, let a = SMC.shared.float("D\(n)JI") else { continue }
         live.append((n, v, max(0, a)))
     }
     guard !live.isEmpty else { return [] }
-    let names = usbNamesByPort()
+    let names = named ? usbNamesByPort() : [:]        // the menu bar only shows watts, so it skips the lookup
     return live.map { PortPower(port: $0.port, name: names[$0.port] ?? "USB-C device", volts: $0.volts, amps: $0.amps) }
 }
 
@@ -578,8 +578,10 @@ final class Monitor: ObservableObject {
         trackSessions(i, now)
         trackHealth(i, now)
         ChargeControl.shared.guardHold(i)
+        let seen = Activity.shared.needs(.battery)
+        let out = seen || Prefs.shared.cfg.portWatts ? readPortPower(named: seen) : []
+        if !out.isEmpty || !ports.isEmpty { ports = out }
         if Activity.shared.needs(.battery) {
-            ports = readPortPower()
             live.append(LiveSample(t: now, battery: i.batteryPower, system: i.pluggedIn ? i.systemLoad : abs(i.batteryPower),
                                    wall: i.adapterIn, volts: i.voltage, amps: i.amperage, temp: i.temperature, pct: i.percent))
             if live.count > 900 { live.removeFirst(live.count - 900) }
