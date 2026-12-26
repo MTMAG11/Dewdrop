@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5
+
+- Power going out of the USB-C ports is now drawn in the dropdown's Power Flow, one row per device.
+- Removed the menu bar readout and the separate Power Out section.
+
 ## 1.0.4
 
 - The menu bar shows the watts going out of the USB-C ports (↗) while something is charging from the Mac. Can be turned off in Settings.
