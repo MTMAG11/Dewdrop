@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+- The menu bar shows the watts going out of the USB-C ports (↗) while something is charging from the Mac. Can be turned off in Settings.
+- Power Out is now near the top of the battery dropdown.
+
 ## 1.0.3
 
 - New: the battery dropdown and dashboard show the power each USB-C port is supplying (volts, current, watts) and the name of the device drawing it.
